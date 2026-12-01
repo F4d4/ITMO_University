@@ -2,8 +2,13 @@ package ru.itmo.soa.booking;
 
 import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.json.Json;
+import jakarta.json.JsonArray;
+import jakarta.json.JsonException;
 import jakarta.json.JsonObject;
+import jakarta.json.JsonReader;
 import java.io.InputStream;
+import java.io.StringReader;
 import java.net.*;
 import java.net.http.*;
 import java.nio.file.*;
@@ -15,10 +20,14 @@ import ru.itmo.soa.*;
 @ApplicationScoped
 public class TicketClient {
     private HttpClient client;
-    private String base;
+    private URI publicBase;
+    private final ConsulClient consul = new ConsulClient();
+
     @PostConstruct void init() {
-        base = System.getenv().getOrDefault("TICKET_SERVICE_URL", "https://localhost:18443");
-        if (!URI.create(base).getScheme().equals("https")) throw new IllegalStateException("Ticket Service должен использовать HTTPS");
+        publicBase = URI.create(System.getenv().getOrDefault("TICKET_SERVICE_URL", "https://localhost:18443"));
+        if (!"https".equals(publicBase.getScheme()) || publicBase.getHost() == null) {
+            throw new IllegalStateException("Публичный адрес Ticket Service должен использовать HTTPS");
+        }
         try {
             KeyStore trust = KeyStore.getInstance("PKCS12");
             try (InputStream in = Files.newInputStream(Path.of(System.getenv("TICKET_TRUSTSTORE")))) {
@@ -29,9 +38,44 @@ public class TicketClient {
             client = HttpClient.newBuilder().sslContext(context).connectTimeout(Duration.ofSeconds(5)).build();
         } catch (Exception e) { throw new IllegalStateException("Не удалось загрузить сертификат Ticket Service",e); }
     }
-    public URI ticketUri(int id) { return URI.create(base + "/tickets/" + id); }
+    public URI ticketUri(int id) { return publicBase.resolve("/tickets/" + id); }
+
+    private URI discover() {
+        try {
+            HttpResponse<String> response = consul.send("GET",
+                    "/v1/health/service/" + ConsulClient.TICKET_SERVICE + "?passing=true", null);
+            if (response.statusCode() != 200) {
+                throw new Fault(502, "Не удалось получить адрес Ticket Service из Consul");
+            }
+            try (JsonReader reader = Json.createReader(new StringReader(response.body()))) {
+                JsonArray instances = reader.readArray();
+                for (int i = 0; i < instances.size(); i++) {
+                    JsonObject service = instances.getJsonObject(i).getJsonObject("Service");
+                    int port = service.getInt("Port");
+                    if (port > 0 && port <= 65535) {
+                        URI address = new URI("https", null, service.getString("Address"), port, null, null, null);
+                        if (address.getHost() != null) {
+                            return address;
+                        }
+                    }
+                }
+            }
+        } catch (HttpTimeoutException e) {
+            throw new Fault(504, "Consul не ответил за отведённое время");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new Fault(502, "Поиск Ticket Service был прерван");
+        } catch (java.io.IOException e) {
+            throw new Fault(502, "Consul недоступен");
+        } catch (JsonException | ClassCastException | NullPointerException | URISyntaxException e) {
+            throw new Fault(502, "Consul вернул некорректный адрес Ticket Service");
+        }
+        throw new Fault(502, "Ticket Service недоступен");
+    }
+
     public HttpResponse<String> request(String method, String path, String body, String type) {
-        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(15)).header("Accept","application/json");
+        HttpRequest.Builder request = HttpRequest.newBuilder(discover().resolve(path))
+                .timeout(Duration.ofSeconds(15)).header("Accept","application/json");
         if (type != null) request.header("Content-Type",type);
         request.method(method,body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body));
         try { return client.send(request.build(),HttpResponse.BodyHandlers.ofString()); }

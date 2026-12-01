@@ -55,6 +55,22 @@ public class TicketStore {
     }
     private Connection connect() throws SQLException { return DriverManager.getConnection(databaseUrl,databaseProperties); }
     private void ready() { if (!available) throw new Fault(503,"Хранилище коллекции недоступно"); }
+
+    void checkDatabase() {
+        ready();
+        Properties probe = new Properties();
+        probe.putAll(databaseProperties);
+        probe.setProperty("connectTimeout", "1");
+        probe.setProperty("socketTimeout", "1");
+        try (Connection connection = DriverManager.getConnection(databaseUrl, probe)) {
+            if (!connection.isValid(1)) {
+                throw new Fault(503, "Хранилище коллекции недоступно");
+            }
+        } catch (SQLException e) {
+            throw new Fault(503, "Хранилище коллекции недоступно");
+        }
+    }
+
     public synchronized List<JsonObject> all() { ready(); return new ArrayList<>(tickets.values()); }
     public synchronized JsonObject get(int id) {
         ready(); JsonObject ticket = tickets.get(id);

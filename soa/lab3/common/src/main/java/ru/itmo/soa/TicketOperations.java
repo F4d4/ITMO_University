@@ -6,6 +6,7 @@ import java.util.Map;
 
 @Remote
 public interface TicketOperations {
+    void ready();
     String list(Map<String, List<String>> query);
     CreatedTicket create(String body, String contentType);
     String get(String id);

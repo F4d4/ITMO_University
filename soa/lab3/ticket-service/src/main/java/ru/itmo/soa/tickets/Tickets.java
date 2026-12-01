@@ -14,6 +14,12 @@ import ru.itmo.soa.TicketOperations;
 public class Tickets {
     @EJB TicketOperations tickets;
 
+    @GET @Path("/health/ready")
+    public Response ready() {
+        tickets.ready();
+        return Response.ok().build();
+    }
+
     @GET public Response list(@Context UriInfo uri) {
         Map<String, List<String>> query = new LinkedHashMap<>();
         uri.getQueryParameters().forEach((name, values) -> query.put(name, new ArrayList<>(values)));

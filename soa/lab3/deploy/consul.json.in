@@ -1,0 +1,16 @@
+{
+  "node_name": "soa-consul",
+  "server": true,
+  "bootstrap_expect": 1,
+  "bind_addr": "127.0.0.1",
+  "client_addr": "127.0.0.1",
+  "ports": {
+    "http": @CONSUL_HTTP_PORT@,
+    "server": @CONSUL_SERVER_PORT@,
+    "serf_lan": @CONSUL_LAN_PORT@,
+    "serf_wan": @CONSUL_WAN_PORT@,
+    "dns": -1,
+    "grpc": -1,
+    "grpc_tls": -1
+  }
+}

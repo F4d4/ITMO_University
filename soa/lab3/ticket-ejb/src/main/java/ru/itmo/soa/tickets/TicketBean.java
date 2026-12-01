@@ -20,6 +20,10 @@ import ru.itmo.soa.Validation;
 public class TicketBean implements TicketOperations {
     @Inject TicketStore store;
 
+    @Override public void ready() {
+        store.checkDatabase();
+    }
+
     @Override public String list(Map<String, List<String>> query) {
         return Selection.page(store.all(), query).toString();
     }

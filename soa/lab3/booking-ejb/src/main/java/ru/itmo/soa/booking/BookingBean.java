@@ -14,6 +14,10 @@ public class BookingBean implements BookingOperations {
     @Inject TicketClient tickets;
 
     @Override
+    public void ready() {
+    }
+
+    @Override
     public CreatedTicket sell(String rawTicket, String rawPerson) {
         int id = Api.positiveId(rawTicket,"ticket-id"), person = Api.positiveId(rawPerson,"person-id");
         JsonObject source = tickets.operation("GET","/tickets/"+id,null,200);

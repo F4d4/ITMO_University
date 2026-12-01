@@ -57,6 +57,12 @@ public class BookingProxy {
                 .POST(HttpRequest.BodyPublishers.noBody()).build();
         try {
             HttpResponse<String> upstream = client.send(request, HttpResponse.BodyHandlers.ofString());
+            if (upstream.headers().firstValue("X-Booking-Gateway-Error").isPresent()) {
+                if (upstream.statusCode() == 504) {
+                    throw new Fault(504, "Сервис бронирования не ответил за отведённое время");
+                }
+                throw new Fault(502, "Сервис бронирования временно недоступен");
+            }
             Response.ResponseBuilder response = Response.status(upstream.statusCode());
             if (upstream.statusCode() != 204) response.type("application/json").entity(upstream.body());
             upstream.headers().firstValue("Location").ifPresent(value -> response.header("Location", value));
