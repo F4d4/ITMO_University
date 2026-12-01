@@ -1,0 +1,6 @@
+if (outcome != success) of /subsystem=ejb3/strict-max-bean-instance-pool=ticket-ejb-pool:read-resource
+    /subsystem=ejb3/strict-max-bean-instance-pool=ticket-ejb-pool:add(max-pool-size=${ticket.ejb.pool.max:16},timeout=${ticket.ejb.pool.wait:5},timeout-unit=SECONDS)
+end-if
+if (result != true) of /subsystem=ejb3:read-attribute(name=statistics-enabled)
+    /subsystem=ejb3:write-attribute(name=statistics-enabled,value=true)
+end-if

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jboss:ejb-jar xmlns:jboss="http://www.jboss.com/xml/ns/javaee"
+               xmlns="https://jakarta.ee/xml/ns/jakartaee"
+               xmlns:pool="urn:ejb-pool:1.0"
+               version="4.0">
+    <assembly-descriptor>
+        <pool:pool>
+            <ejb-name>TicketBean</ejb-name>
+            <pool:bean-instance-pool-ref>ticket-ejb-pool</pool:bean-instance-pool-ref>
+        </pool:pool>
+    </assembly-descriptor>
+</jboss:ejb-jar>

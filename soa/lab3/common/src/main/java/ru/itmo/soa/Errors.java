@@ -4,6 +4,7 @@ import jakarta.json.*;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.*;
 import jakarta.ws.rs.ext.*;
+import java.io.StringReader;
 import java.util.Map;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -23,7 +24,11 @@ public class Errors implements ExceptionMapper<Exception> {
         JsonObjectBuilder result = Json.createObjectBuilder().add("timestamp", Api.now()).add("status",status)
                 .add("error",LABELS.getOrDefault(status,"Error")).add("message",message)
                 .add("path",uri.getRequestUri().getPath());
-        if (e instanceof Fault f && f.violations != null) result.add("violations",f.violations);
+        if (e instanceof Fault f && f.violations != null) {
+            try (JsonReader reader = Json.createReader(new StringReader(f.violations))) {
+                result.add("violations", reader.readArray());
+            }
+        }
         return Api.json(status,result.build());
     }
 }

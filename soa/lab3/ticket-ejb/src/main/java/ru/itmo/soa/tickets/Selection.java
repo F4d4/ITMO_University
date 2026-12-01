@@ -1,7 +1,6 @@
 package ru.itmo.soa.tickets;
 
 import jakarta.json.*;
-import jakarta.ws.rs.core.MultivaluedMap;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.function.Predicate;
@@ -15,7 +14,7 @@ public final class Selection {
     private static final Set<String> NUMBERS = Set.of("id","coordinateX","coordinateY","price","venueId","venueCapacity","personId");
     private static final Set<String> STRINGS = Set.of("name","comment","venueName");
 
-    public static JsonObject page(List<JsonObject> source, MultivaluedMap<String,String> query) {
+    public static JsonObject page(List<JsonObject> source, Map<String, List<String>> query) {
         List<Predicate<JsonObject>> filters = new ArrayList<>();
         int page = 1, size = 20;
         Comparator<JsonObject> order = Comparator.comparingInt(t -> t.getInt("id"));

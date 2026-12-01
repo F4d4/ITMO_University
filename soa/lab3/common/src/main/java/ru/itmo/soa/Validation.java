@@ -30,7 +30,8 @@ public final class Validation {
             if (venue.containsKey("id")) violation(errors,"venue.id","поле генерируется сервером и не принимается",venue.get("id"));
         }
         JsonArray violations = errors.build();
-        if (!violations.isEmpty()) throw new Fault(422,"Нарушены ограничения целостности объекта Ticket",violations);
+        if (!violations.isEmpty())
+            throw new Fault(422,"Нарушены ограничения целостности объекта Ticket",violations.toString());
         JsonObject normalizedVenue = Json.createObjectBuilder().add("name",venue.getString("name"))
                 .add("capacity",venue.getInt("capacity")).add("type",Api.value(venue,"type")).build();
         return Json.createObjectBuilder().add("name",input.getString("name"))

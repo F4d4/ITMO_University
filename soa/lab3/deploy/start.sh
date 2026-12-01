@@ -14,8 +14,15 @@ PAYARA="$LAB_HOME/runtime/payara6"
 NGINX="$LAB_HOME/runtime/nginx/sbin/nginx"
 TICKET_BACKEND_PORT="${TICKET_BACKEND_PORT:-28257}"
 TICKET_REDIRECT_PORT="${TICKET_REDIRECT_PORT:-28258}"
-[[ -f "$LAB_HOME/artifacts/ticket-service.war" && -f "$LAB_HOME/artifacts/booking-service.war" ]] || {
-  echo "Не найдены WAR-файлы в $LAB_HOME/artifacts" >&2; exit 1;
+TICKET_EJB_MAX="${TICKET_EJB_MAX:-16}"
+TICKET_EJB_WAIT_SECONDS="${TICKET_EJB_WAIT_SECONDS:-5}"
+BOOKING_EJB_STEADY="${BOOKING_EJB_STEADY:-2}"
+BOOKING_EJB_RESIZE="${BOOKING_EJB_RESIZE:-2}"
+BOOKING_EJB_MAX="${BOOKING_EJB_MAX:-16}"
+TICKET_EAR="$LAB_HOME/artifacts/ticket-service.ear"
+BOOKING_EAR="$LAB_HOME/artifacts/booking-service.ear"
+[[ -f "$TICKET_EAR" && -f "$BOOKING_EAR" ]] || {
+  echo "Не найдены EAR-файлы в $LAB_HOME/artifacts" >&2; exit 1;
 }
 [[ -x "$NGINX" && -f "$LAB_HOME/deploy/nginx.conf" ]] || {
   echo "Не найдены nginx или $LAB_HOME/deploy/nginx.conf" >&2; exit 1;
@@ -25,6 +32,29 @@ for port in "$TICKET_HTTPS_PORT" "$TICKET_BACKEND_PORT" "$TICKET_REDIRECT_PORT";
     echo "Некорректный порт: $port" >&2; exit 1;
   }
 done
+for value in "$TICKET_EJB_MAX" "$TICKET_EJB_WAIT_SECONDS" "$BOOKING_EJB_STEADY" "$BOOKING_EJB_RESIZE" "$BOOKING_EJB_MAX"; do
+  [[ "$value" =~ ^[1-9][0-9]{0,8}$ ]] || {
+    echo "Параметры пулов EJB должны быть положительными целыми числами" >&2; exit 1;
+  }
+done
+((BOOKING_EJB_STEADY < BOOKING_EJB_MAX && BOOKING_EJB_RESIZE <= BOOKING_EJB_MAX)) || {
+  echo 'Проверьте начальный размер, шаг расширения и максимум пула Booking' >&2; exit 1;
+}
+
+wildfly_cli() {
+  "$WF/bin/jboss-cli.sh" --connect --controller="127.0.0.1:$WILDFLY_ADMIN_PORT" "$@"
+}
+payara_admin() {
+  "$PAYARA/bin/asadmin" --terse=true --port "$PAYARA_ADMIN_PORT" "$@"
+}
+admin_ready() {
+  curl --noproxy '*' -s --connect-timeout 2 --max-time 3 --output /dev/null "http://127.0.0.1:$1"
+}
+
+if [[ -f "$WF/standalone/deployments/ticket-service.war" ]]; then
+  echo 'Уберите WAR предыдущей лабораторной из standalone/deployments перед развёртыванием Ticket EAR.' >&2
+  exit 1
+fi
 nginx_changed=false
 sed -e "s/@TICKET_HTTPS_PORT@/$TICKET_HTTPS_PORT/g" \
     -e "s/@TICKET_BACKEND_PORT@/$TICKET_BACKEND_PORT/g" \
@@ -41,16 +71,29 @@ ticket_ready() {
   curl --noproxy '*' -fsS --connect-timeout 2 --max-time 3 --cacert "$LAB_HOME/.runtime/wildfly.crt" \
     "https://localhost:${1:-$TICKET_BACKEND_PORT}/tickets" >/dev/null 2>&1
 }
-if ticket_ready; then
+if admin_ready "$WILDFLY_ADMIN_PORT"; then
   echo 'WildFly уже работает.'
-elif curl --noproxy '*' -s --connect-timeout 2 --max-time 3 --output /dev/null "http://127.0.0.1:$WILDFLY_ADMIN_PORT"; then
-  echo 'WildFly уже запущен; ожидаю готовности приложения...'
 else
   echo 'Запускаю WildFly...'
-  cp "$LAB_HOME/artifacts/ticket-service.war" "$WF/standalone/deployments/ticket-service.war"
-  JAVA_OPTS='-Xms64m -Xmx384m -XX:ActiveProcessorCount=2 -Djava.net.preferIPv4Stack=true' \
+  JAVA_OPTS="-Xms64m -Xmx384m -XX:ActiveProcessorCount=2 -Djava.net.preferIPv4Stack=true -Dticket.ejb.pool.max=$TICKET_EJB_MAX -Dticket.ejb.pool.wait=$TICKET_EJB_WAIT_SECONDS" \
     nohup "$WF/bin/standalone.sh" -b 0.0.0.0 -bmanagement 127.0.0.1 > "$LAB_HOME/.runtime/wildfly.log" 2>&1 < /dev/null &
   wildfly_launcher=$!
+fi
+echo 'Ожидаю готовности управления WildFly...'
+deadline=$((SECONDS + 90))
+while ! admin_ready "$WILDFLY_ADMIN_PORT"; do
+  if ((SECONDS >= deadline)) || { [[ -n "${wildfly_launcher:-}" ]] && ! kill -0 "$wildfly_launcher" 2>/dev/null; }; then
+    echo "WildFly не запустился. См. $LAB_HOME/.runtime/wildfly.log" >&2
+    exit 1
+  fi
+  sleep 1
+done
+echo 'Настраиваю пул Ticket EJB...'
+wildfly_cli --file="$LAB_HOME/deploy/wildfly-ejb.cli"
+if ! ticket_ready || ! cmp -s "$TICKET_EAR" "$LAB_HOME/.runtime/deployed-ticket.ear"; then
+  echo 'Развёртываю Ticket EAR...'
+  wildfly_cli --command="deploy \"$TICKET_EAR\" --force"
+  cp "$TICKET_EAR" "$LAB_HOME/.runtime/deployed-ticket.ear"
 fi
 echo 'Ожидаю готовности Ticket API (до 90 секунд)...'
 ready=false
@@ -101,31 +144,40 @@ booking_ready() {
   [[ "$(curl --noproxy '*' -s --connect-timeout 2 --max-time 3 --cacert "$LAB_HOME/.runtime/payara.crt" -o /dev/null -w '%{http_code}' \
     -X POST "https://localhost:$BOOKING_HTTPS_PORT/booking/person/0/cancel" || true)" == 400 ]]
 }
-# Уже работающий Booking не требует повторного развёртывания и перезапуска.
-if booking_ready; then
+if ! admin_ready "$PAYARA_ADMIN_PORT"; then
+  echo 'Запускаю Payara...'
+  payara_admin start-domain domain1
+fi
+echo 'Настраиваю пул Booking EJB...'
+payara_settings=(
+  "server-config.ejb-container.steady-pool-size=$BOOKING_EJB_STEADY"
+  "server-config.ejb-container.pool-resize-quantity=$BOOKING_EJB_RESIZE"
+  "server-config.ejb-container.max-pool-size=$BOOKING_EJB_MAX"
+  "server-config.monitoring-service.module-monitoring-levels.ejb-container=HIGH"
+)
+payara_changes=()
+for setting in "${payara_settings[@]}"; do
+  if [[ "$(payara_admin get "${setting%%=*}")" != "$setting" ]]; then
+    payara_changes+=("$setting")
+  fi
+done
+if (("${#payara_changes[@]}" > 0)); then
+  payara_admin set "${payara_changes[@]}"
+  payara_admin restart-domain domain1
+fi
+
+if booking_ready && cmp -s "$BOOKING_EAR" "$LAB_HOME/.runtime/deployed-booking.ear"; then
   echo 'Payara и Booking уже работают.'
 else
-  echo 'Запускаю Payara и проверяю приложение Booking...'
-  if ! curl --noproxy '*' -s --connect-timeout 2 --max-time 3 --output /dev/null "http://localhost:$PAYARA_ADMIN_PORT"; then
-    "$PAYARA/bin/asadmin" --port "$PAYARA_ADMIN_PORT" start-domain domain1
-  fi
-  applications=$("$PAYARA/bin/asadmin" --terse=true --port "$PAYARA_ADMIN_PORT" list-applications)
+  applications=$(payara_admin list-applications)
   if awk '$1 == "booking-service" { found = 1 } END { exit !found }' <<< "$applications"; then
-    echo 'Обновляю развёртывание Booking...'
-    # Горячий --force оставляет старый модуль в корневом контексте Payara.
-    # Убираем регистрацию и запускаем домен заново перед установкой WAR.
-    "$PAYARA/bin/asadmin" --port "$PAYARA_ADMIN_PORT" undeploy booking-service
-    payara_pid=$(< "$PAYARA/glassfish/domains/domain1/config/pid")
-    "$PAYARA/bin/asadmin" --port "$PAYARA_ADMIN_PORT" stop-domain domain1
-    # Ждём завершения процесса перед запуском нового JVM.
-    for ((i=0;i<30;i++)); do
-      kill -0 "$payara_pid" 2>/dev/null || break
-      sleep 1
-    done
-    if kill -0 "$payara_pid" 2>/dev/null; then echo 'Payara ещё не завершилась'; exit 1; fi
-    "$PAYARA/bin/asadmin" --port "$PAYARA_ADMIN_PORT" start-domain domain1
+    # После снятия старого приложения освобождаем корневой контекст.
+    payara_admin undeploy booking-service
+    payara_admin restart-domain domain1
   fi
-  "$PAYARA/bin/asadmin" --port "$PAYARA_ADMIN_PORT" deploy --contextroot / --name booking-service "$LAB_HOME/artifacts/booking-service.war"
+  echo 'Развёртываю Booking EAR...'
+  payara_admin deploy --name booking-service "$BOOKING_EAR"
+  cp "$BOOKING_EAR" "$LAB_HOME/.runtime/deployed-booking.ear"
 fi
 echo 'Ожидаю готовности Booking API (до 60 секунд)...'
 ready=false

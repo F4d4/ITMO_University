@@ -2,6 +2,7 @@ package ru.itmo.soa;
 
 import jakarta.json.*;
 import jakarta.json.stream.JsonParser;
+import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.Response;
 import java.io.StringReader;
 import java.time.LocalDateTime;
@@ -14,7 +15,14 @@ public final class Api {
             .withResolverStyle(ResolverStyle.STRICT);
     public static String now() { return LocalDateTime.now().format(DATE); }
     public static Response json(int status, JsonValue value) {
-        return Response.status(status).type("application/json").entity(value.toString()).build();
+        return json(status, value.toString());
+    }
+    public static Response json(int status, String body) {
+        return Response.status(status).type("application/json").entity(body).build();
+    }
+    public static Response created(CreatedTicket ticket) {
+        return Response.status(Response.Status.CREATED).header(HttpHeaders.LOCATION, ticket.location())
+                .type("application/json").entity(ticket.body()).build();
     }
     public static JsonObject object(String body) {
         if (body == null || body.isBlank()) throw new Fault(400, "Требуется JSON-объект");

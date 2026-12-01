@@ -21,7 +21,7 @@ public class TicketStore {
         try {
             databaseUrl = System.getenv("TICKET_DATABASE_URL");
             databaseProperties.setProperty("user",System.getenv("TICKET_DATABASE_USER"));
-            // Драйвер внутри WAR регистрируем в загрузчике приложения.
+            // Драйвер из EAR/lib загружается на уровне приложения.
             // Пароль pgJDBC читает из ~/.pgpass пользователя Helios.
             Class.forName("org.postgresql.Driver");
             try (Connection connection = connect(); Statement query = connection.createStatement()) {

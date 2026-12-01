@@ -1,14 +1,14 @@
-# СОА — лабораторная работа №2
+# СОА — лабораторная работа №3
 
 Реализация варианта **Ticket / Booking** из [первой лабораторной](https://github.com/F4d4/ITMO_University/tree/main/soa/lab1). Исходные OpenAPI 3.0.3 спецификации сохранены без изменения в `spec/`. Числовой номер варианта в исходных файлах не указан.
 
-Минимальный стек: Java 17, Jakarta REST (JAX-RS), JSON-P, JDBC, PostgreSQL, Maven. Ticket Service и клиент работают на **WildFly 35.0.1.Final**, Booking Service — на **Payara 6.2025.1**. Клиент написан на HTML/CSS/JavaScript без отдельной сборки и внешних библиотек и включён в WAR первого сервиса.
+Стек включает Java 17, Jakarta REST (JAX-RS), Jakarta Enterprise Beans, JSON-P, JDBC, PostgreSQL и Maven. Ticket Service и клиент работают на **WildFly 35.0.1.Final**, Booking Service — на **Payara 6.2025.1**. Каждый EAR включает WAR с REST-ресурсами и EJB JAR с бизнес-логикой. Браузерный клиент включён в WAR сервиса Ticket.
 
 ## Диаграммы архитектуры
 
-[Взаимодействие модулей и основные классы](docs/architecture.md): две диаграммы,
-ответственность классов и разбор запросов таблицы, VIP-продажи и отмены бронирований.
-Редактируемые исходники Graphviz и изображения SVG находятся в `docs/diagrams/`.
+[Архитектура сервисов](docs/architecture.md) описывает текущее разделение на WAR
+и EJB JAR и содержит диаграммы предыдущей лабораторной. Исходники Graphviz
+и изображения SVG находятся в `docs/diagrams/`.
 
 ## Почему не нужен ClientPage
 
@@ -31,13 +31,13 @@ Java-код для чтения и возврата этих файлов не �
 WAR. Это конфигурация JAX-RS, отдельный сервис или сервер для неё не требуется.
 Внешние адреса API, спецификации и запросы JavaScript сохраняются.
 
-`NoCache` — обычный Servlet Filter с `@WebFilter("/*")`: он ставит
+`NoCache` — фильтр, зарегистрированный на `/*` в `web.xml` каждого WAR. Он ставит
 `Cache-Control: no-store` и статике, и API обоих сервисов. Регистрировать его
 в `Application.getClasses()` не нужно. Так браузер не показывает сохранённую
 страницу вместо проверки доступности WildFly.
 
 
-## Развёрнуто на Helios
+## Адреса предыдущего развёртывания на Helios
 
 Каталог: `~/soa-lab2` аккаунта `s408256`.
 
@@ -91,20 +91,61 @@ ssh -p 2222 -N \
 mvn package
 ```
 
-Результат: `ticket-service/target/ticket-service.war` и `booking-service/target/booking-service.war`.
-
-После изменения общего фильтра `NoCache` обновлять нужно оба WAR.
-
-На Helios серверы уже установлены в `~/soa-lab2/runtime`, готовые WAR находятся в `~/soa-lab2/artifacts`. Для входа и запуска обоих сервисов:
+Maven собирает `ticket-ear/target/ticket-service.ear` и `booking-ear/target/booking-service.ear`.
+Скопируйте оба EAR в `artifacts/` рядом с каталогами `runtime/`, `.runtime/` и `deploy/`.
+При обновлении с лабораторной №2 остановите WildFly и переместите старый
+`ticket-service.war` из `standalone/deployments` в резервный каталог.
+Скрипт заменит приложение `booking-service` в домене Payara, сохранив корневой контекст.
 
 ```sh
-ssh -p 2222 s408256@helios.cs.ifmo.ru
-bash ~/soa-lab2/deploy/start.sh
+bash deploy/start.sh
 ```
 
-На компьютере с настроенным SSH-ключом и алиасом достаточно `ssh helios`. После ручной остановки сервисов повторно выполните ту же команду запуска. Поиск PID и остановка процессов выполняются вручную. Если оба сервиса уже доступны, повторный запуск скрипта не перезапускает их. Скрипт сразу сообщает этап запуска и повторяет сообщение во время ожидания; при завершении WildFly во время запуска сразу выдаёт ошибку и путь к журналу. Проверки HTTPS имеют ограничение времени. Настройки JVM задаются внутри скрипта: внешние `_JAVA_OPTIONS` и `JDK_JAVA_OPTIONS` не влияют на запуск серверов.
+Скрипт использует настройки `.runtime/settings.sh`, установленные серверы и сертификаты.
+Он настраивает контейнеры EJB, развёртывает приложения, запускает nginx и проверяет
+прежние HTTPS-адреса. При изменении `common` пересоберите оба EAR.
 
-`deploy/start.sh` — единственный скрипт управления сервисами. Он задаёт `BOOKING_SERVICE_URL` и `BOOKING_CERTIFICATE` для HTTPS-вызовов Payara из WildFly. Он использует существующие настройки `.runtime/settings.sh`, сертификаты, WAR и установленные серверы, а также запускает nginx и проверяет HTTP-редирект и публичный HTTPS-вход. Администрирование серверов доступно только через loopback на портах 28290 и 29248.
+### Настройки пулов EJB
+
+| Параметр в `.runtime/settings.sh` | Значение по умолчанию | Назначение |
+|---|---:|---|
+| `TICKET_EJB_MAX` | 16 | Максимальный размер выделенного пула `ticket-ejb-pool` в WildFly |
+| `TICKET_EJB_WAIT_SECONDS` | 5 | Время ожидания свободного экземпляра Ticket EJB |
+| `BOOKING_EJB_STEADY` | 2 | Начальный размер пула Payara |
+| `BOOKING_EJB_RESIZE` | 2 | Шаг расширения пула Payara |
+| `BOOKING_EJB_MAX` | 16 | Максимальный размер пула Payara |
+
+WildFly создаёт экземпляры `TicketBean` по мере поступления параллельных вызовов.
+Чтобы применить новые значения `TICKET_EJB_*`, перезапустите WildFly через
+`deploy/start.sh`. Скрипт применяет настройки `BOOKING_EJB_*` к `server-config`
+домена Payara перед развёртыванием и перезапускает домен при изменении этих настроек.
+
+Для проверки распределения нагрузки внутри каждого пула запустите параллельные
+запросы к `GET /tickets` на WildFly и к `POST /booking/person/{person-id}/cancel`
+на Payara с положительным ID человека без бронирований в тестовой базе.
+В WildFly смотрите `peak-concurrent-invocations` и `pool-create-count`:
+
+```text
+/deployment=ticket-service.ear/subdeployment=ticket-ejb.jar/subsystem=ejb3/stateless-session-bean=TicketBean:read-resource(include-runtime=true)
+```
+
+В Payara выполните `asadmin get -m 'server.applications.booking-service.*pool*'`
+и сравните `numbeansinpool-highwatermark` до и после нагрузки.
+
+### Удалённые вызовы EJB
+
+Подключите `common/target/common-1.0.jar` и клиентскую библиотеку сервера.
+
+| Сервис | Клиентская библиотека и транспорт | Имя для JNDI lookup |
+|---|---|---|
+| Ticket | `bin/client/jboss-client.jar` и WildFly HTTP Remoting | `ticket-service/ticket-ejb/TicketBean!ru.itmo.soa.TicketOperations` |
+| Booking | `glassfish/lib/gf-client.jar` и Payara IIOP | `java:global/booking-service/booking-ejb/BookingBean!ru.itmo.soa.BookingOperations` |
+
+Для самостоятельного клиента Payara на Java 17 передайте JVM параметры
+`--add-opens` для `java.base/java.io`, `java.base/java.lang`, `java.base/java.util`,
+`java.management/javax.management` и `java.management/javax.management.openmbean`,
+каждый со значением `ALL-UNNAMED`.
+[Документация Payara](https://docs.payara.fish/enterprise/docs/5.86.0/Technical%20Documentation/Payara%20Server%20Documentation/Jakarta%20EE%20API/Enterprise%20Java%20Beans%20%28EJB%29/JDK%2017%20Support.html)
 
 nginx установлен в `runtime/nginx`, шаблон конфигурации хранится в `deploy/nginx.conf`. Публичный порт **28256** принимает TCP-соединения: модуль `stream_ssl_preread` направляет TLS в WildFly на **127.0.0.1:28257**, а обычный HTTP — на обработчик редиректа **127.0.0.1:28258**. Оба внутренних порта слушают только loopback. TLS завершается в WildFly; nginx не расшифровывает запросы и не хранит закрытый ключ. Payara продолжает использовать прежний HTTPS-адрес Ticket API на порту 28256. Подход основан на [выборе TCP-сервера по протоколу в nginx](https://nginx.org/en/docs/stream/ngx_stream_ssl_preread_module.html).
 
@@ -149,7 +190,7 @@ ORDER BY t.id;
 
 Логи: `~/soa-lab2/.runtime/wildfly.log`, `~/soa-lab2/.runtime/nginx.log` и `~/soa-lab2/runtime/payara6/glassfish/domains/domain1/logs/server.log`. Параметры и сгенерированные хранилища ключей находятся в закрытом каталоге `.runtime`, права — только владельцу. Автоматический запуск после перезагрузки Helios не настраивается.
 
-## Выполненные проверки
+## Проверки предыдущей лабораторной
 
 После удаления `ClientPage` выполнена локальная проверка на WildFly 35.0.1.Final,
 Payara Micro 6.2025.1 и отдельной PostgreSQL. `mvn clean package` завершился
@@ -180,9 +221,13 @@ API и межсервисные вызовы проверялись по HTTPS �
 ## Структура
 
 ```text
-common/           JSON, валидация и формат ошибок
-ticket-service/   Ticket API, PostgreSQL, веб-клиент, HTTPS-прокси Booking
-booking-service/  Booking API, HTTPS-клиент первого сервиса
+common/           контракты Remote EJB, JSON, валидация и формат ошибок
+ticket-service/   Ticket REST API, веб-клиент, HTTPS-прокси Booking (WAR)
+ticket-ejb/       TicketBean, выборки и хранилище PostgreSQL (EJB JAR)
+ticket-ear/       сборка Ticket EAR
+booking-service/  Booking REST API (WAR)
+booking-ejb/      BookingBean и HTTPS-клиент Ticket (EJB JAR)
+booking-ear/      сборка Booking EAR
 spec/             исходные спецификации первой лабораторной
 deploy/           скрипт запуска, конфигурация nginx и схема PostgreSQL
 certs/            публичные сертификаты текущего развёртывания
