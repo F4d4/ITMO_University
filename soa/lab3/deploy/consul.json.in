@@ -4,6 +4,9 @@
   "bootstrap_expect": 1,
   "bind_addr": "127.0.0.1",
   "client_addr": "127.0.0.1",
+  "ui_config": {
+    "enabled": true
+  },
   "ports": {
     "http": @CONSUL_HTTP_PORT@,
     "server": @CONSUL_SERVER_PORT@,

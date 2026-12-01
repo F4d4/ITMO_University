@@ -116,6 +116,24 @@ admin_stopped() {
 fingerprint() {
   printf '%s\n' "$@" | sha256sum | awk '{print $1}'
 }
+start_postgres() {
+  local data="$LAB_HOME/.runtime/pg" pg_ctl=/usr/lib/postgresql/16/bin/pg_ctl
+  local log="$LAB_HOME/.runtime/postgresql.log" status
+  case "${TICKET_DATABASE_URL:-}" in
+    jdbc:postgresql://127.0.0.1:55439/*|jdbc:postgresql://localhost:55439/*) ;;
+    *) return 0 ;;
+  esac
+  [[ -f "$data/PG_VERSION" ]] || return 0
+  [[ -x "$pg_ctl" ]] || { echo "Не найден $pg_ctl" >&2; return 1; }
+  if "$pg_ctl" -D "$data" status >/dev/null; then
+    return 0
+  else
+    status=$?
+    [[ "$status" -eq 3 ]] || return "$status"
+  fi
+  echo 'Запускаю локальную PostgreSQL...'
+  "$pg_ctl" -D "$data" -l "$log" -o "-h 127.0.0.1 -p 55439 -k '$LAB_HOME/.runtime'" -w start
+}
 consul_ready() {
   local leader
   leader=$(curl --noproxy '*' -fsS --connect-timeout 2 --max-time 3 "$CONSUL_HTTP_ADDR/v1/status/leader" 2>/dev/null) &&
@@ -142,6 +160,7 @@ sed -e "s/@BOOKING_HTTPS_PORT@/$BOOKING_HTTPS_PORT/g" \
 "$HAPROXY" -C "$LAB_HOME" -c -f "$haproxy_config.next"
 haproxy_runtime=$(fingerprint "$(sha256sum < "$haproxy_config.next")" \
   "$(sha256sum < "$LAB_HOME/.runtime/booking-haproxy.pem")")
+start_postgres
 if ! consul_ready; then
   echo 'Запускаю Consul...'
   sed -e "s/@CONSUL_HTTP_PORT@/$CONSUL_PORT_BASE/g" \
