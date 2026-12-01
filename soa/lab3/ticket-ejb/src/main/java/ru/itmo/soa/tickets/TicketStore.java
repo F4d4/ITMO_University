@@ -1,6 +1,5 @@
 package ru.itmo.soa.tickets;
 
-import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.json.*;
 import java.sql.*;
@@ -15,19 +14,23 @@ public class TicketStore {
     private long nextTicketId = 1, nextVenueId = 1;
     private String databaseUrl;
     private final Properties databaseProperties = new Properties();
-    private boolean available = true;
+    private boolean available;
 
-    @PostConstruct void load() {
+    private void load() {
         try {
             databaseUrl = System.getenv("TICKET_DATABASE_URL");
             databaseProperties.setProperty("user",System.getenv("TICKET_DATABASE_USER"));
             // Драйвер из EAR/lib загружается на уровне приложения.
             // Пароль pgJDBC читает из ~/.pgpass пользователя Helios.
             Class.forName("org.postgresql.Driver");
+            Map<Integer, JsonObject> loaded = new LinkedHashMap<>();
+            long ticketId;
+            long venueId;
             try (Connection connection = connect(); Statement query = connection.createStatement()) {
                 try (ResultSet state = query.executeQuery("SELECT next_ticket_id, next_venue_id FROM soa_lab2_state WHERE id = 1")) {
                     if (!state.next()) throw new SQLException("Не настроены счётчики коллекции");
-                    nextTicketId = state.getLong(1); nextVenueId = state.getLong(2);
+                    ticketId = state.getLong(1);
+                    venueId = state.getLong(2);
                 }
                 try (ResultSet rows = query.executeQuery("SELECT t.*, v.name AS venue_name, v.capacity AS venue_capacity, v.type AS venue_type FROM soa_lab2_tickets t JOIN soa_lab2_venues v ON v.id = t.venue_id ORDER BY t.id")) {
                     while (rows.next()) {
@@ -44,17 +47,28 @@ public class TicketStore {
                                 .add("name",rows.getString("venue_name")).add("capacity",rows.getInt("venue_capacity"))
                                 .add("type",venueType == null ? JsonValue.NULL : Json.createValue(venueType)))
                             .add("personId",person == null ? JsonValue.NULL : Json.createValue(person)).build();
-                        tickets.put(ticket.getInt("id"),ticket);
+                        loaded.put(ticket.getInt("id"), ticket);
                     }
                 }
             }
+            tickets = loaded;
+            nextTicketId = ticketId;
+            nextVenueId = venueId;
+            available = true;
         } catch (Exception e) {
-            available = false;
             Logger.getLogger(getClass().getName()).severe("Не удалось открыть хранилище: " + e.getMessage());
         }
     }
     private Connection connect() throws SQLException { return DriverManager.getConnection(databaseUrl,databaseProperties); }
-    private void ready() { if (!available) throw new Fault(503,"Хранилище коллекции недоступно"); }
+
+    private synchronized void ready() {
+        if (!available) {
+            load();
+        }
+        if (!available) {
+            throw new Fault(503, "Хранилище коллекции недоступно");
+        }
+    }
 
     void checkDatabase() {
         ready();
